@@ -150,6 +150,7 @@ async def _ask_ai(chat_id, prompt, sender_id=None, is_owner=False, sender_name=N
     messages.append({"role": "user", "content": prompt[:3000]})
 
     timeout = aiohttp.ClientTimeout(total=45, connect=10)
+    request_url = CHAT_API_URL
     headers = {"Content-Type": "application/json"}
     if API_KEY:
         headers["Authorization"] = f"Bearer {API_KEY}"
@@ -429,14 +430,14 @@ async def ai_auto_reply(_, message: types.Message):
             )):
                 _credits_exhausted = True
                 log.warning(
-                    "AI auto-reply paused: Gemini free-tier quota/access unavailable. "
-                    "No paid fallback was attempted."
+                    "AI auto-reply paused: SMART Chat API quota/access unavailable. "
+                    "Gemini is the only configured model; no provider fallback exists."
                 )
             elif "SMART Chat API HTTP 401" in error_text:
                 _auth_failed = True
                 log.warning(
-                    "AI auto-reply paused: Gemini rejected the key. "
-                    "Check GEMINI_API_KEY and free-tier project eligibility."
+                    "AI auto-reply paused: SMART Chat API rejected the configured key. "
+                    "Check SMART_CHAT_API_KEY if this gateway requires authentication."
                 )
             else:
                 log.warning("AI auto-reply failed in chat %s: %s", chat_id, exc)
