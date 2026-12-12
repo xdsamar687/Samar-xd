@@ -22,25 +22,9 @@ from ArtistMusic import app, config
 
 log = logging.getLogger("ArtistMusic.ai_autoreply")
 
-# SMART Chat API gateway, locked to Gemini only (no provider fallback).
-AI_PROVIDER = "gemini"
-CHAT_API_BASE = os.getenv(
-    "SMART_CHAT_API_URL",
-    "https://smart-chat-api-production.up.railway.app",
-).strip().rstrip("/")
-CHAT_API_URL = (
-    CHAT_API_BASE
-    if CHAT_API_BASE.endswith("/v1/chat/completions")
-    else f"{CHAT_API_BASE}/v1/chat/completions"
-)
+SMART_CHAT_API_URL = os.getenv("SMART_CHAT_API_URL", "https://smart-chat-api-production.up.railway.app").strip().rstrip("/")
 MODEL = os.getenv("SMART_CHAT_MODEL", "gemini").strip() or "gemini"
-# The gateway may be public; send Authorization only when a key is configured.
-API_KEY = (
-    os.getenv("SMART_CHAT_API_KEY", "").strip()
-    or os.getenv("CHAT_API_KEY", "").strip()
-)
-if API_KEY.lower().startswith("bearer "):
-    API_KEY = API_KEY[7:].strip()
+API_KEY = os.getenv("SMART_CHAT_API_KEY", "").strip()
 DB_PATH = Path(os.getenv("AI_AUTOREPLY_DB", "ai_autoreply.sqlite3"))
 MAX_HISTORY = max(2, min(int(os.getenv("AI_AUTOREPLY_HISTORY", "10")), 20))
 MAX_TOKENS = max(128, min(int(os.getenv("AI_AUTOREPLY_MAX_TOKENS", "500")), 1200))
@@ -150,10 +134,10 @@ async def _ask_ai(chat_id, prompt, sender_id=None, is_owner=False, sender_name=N
     messages.append({"role": "user", "content": prompt[:3000]})
 
     timeout = aiohttp.ClientTimeout(total=45, connect=10)
-    request_url = CHAT_API_URL
-    headers = {"Content-Type": "application/json"}
-    if API_KEY:
-        headers["Authorization"] = f"Bearer {API_KEY}"
+    headers = {
+        "Authorization": f"Bearer {API_KEY}",
+        "Content-Type": "application/json",
+    }
     payload = {
         "model": MODEL,
         "messages": messages,
@@ -162,18 +146,13 @@ async def _ask_ai(chat_id, prompt, sender_id=None, is_owner=False, sender_name=N
     }
 
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.post(request_url, headers=headers, json=payload) as response:
+        async with session.post(f"{SMART_CHAT_API_URL}/chat", headers=headers, json=payload) as response:
             data = await response.json(content_type=None)
             if not isinstance(data, dict):
-                raise RuntimeError("AI provider returned an invalid response")
+                raise RuntimeError("SMART-CHAT-API returned an invalid response")
             if response.status != 200:
-                error_data = data.get("error") or {}
-                if isinstance(error_data, dict):
-                    detail = error_data.get("message") or error_data.get("status") or data.get("detail") or data.get("message") or "AI provider error"
-                else:
-                    detail = error_data or data.get("detail") or data.get("message") or "AI provider error"
-                raise RuntimeError(f"SMART Chat API HTTP {response.status}: {str(detail)[:180]}")
-
+                detail = data.get("detail") or data.get("error") or "SMART-CHAT-API request failed"
+                raise RuntimeError(f"SMART-CHAT-API HTTP {response.status}: {str(detail)[:180]}")
     choices = data.get("choices") or []
     first = choices[0] if choices and isinstance(choices[0], dict) else {}
     message_data = first.get("message") or {}
@@ -465,6 +444,9 @@ async def ai_autoreply_clear(_, message: types.Message):
 async def ai_autoreply_test(_, message: types.Message):
     """Owner-only direct provider test with a readable diagnostic."""
     global _credits_exhausted, _auth_failed
+    if not API_KEY:
+        await message.reply_text("❌ SMART_CHAT_API_KEY is missing in Railway Variables.")
+        return
     try:
         answer = await _ask_ai(message.chat.id, "Reply with exactly: AI TEST OK")
         _credits_exhausted = False
@@ -483,10 +465,13 @@ async def ai_autoreply_test(_, message: types.Message):
         )
 
 
-log.info(
-    "AI auto-reply plugin loaded (gateway=SMART Chat API, provider=%s, model=%s, auth=%s, groups=%s).",
-    AI_PROVIDER,
-    MODEL,
-    "configured" if API_KEY else "not-required",
-    "enabled" if GROUPS_ENABLED else "disabled",
-)
+if not API_KEY:
+    log.warning(
+        "AI auto-reply plugin loaded but is inactive: set SMART_CHAT_API_KEY in Railway Variables."
+    )
+else:
+    log.info(
+        "AI auto-reply plugin loaded via SMART-CHAT-API (model=%s, groups=%s).",
+        MODEL,
+        "enabled" if GROUPS_ENABLED else "disabled",
+    )
