@@ -26,7 +26,7 @@ log = logging.getLogger("ArtistMusic.ai_autoreply")
 # Keep this key on an eligible free-tier Google AI Studio project.
 AI_PROVIDER = "gemini"
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 if API_KEY.lower().startswith("bearer "):
     API_KEY = API_KEY[7:].strip()
