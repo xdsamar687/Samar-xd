@@ -17,9 +17,15 @@ import random
 from os import getenv
 from typing import List
 from urllib.parse import urlparse
+from pathlib import Path
+from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
+# Read both ".env" and "Artist.env" (project folder, works from any cwd).
+# ".env" is loaded first so it wins; "Artist.env" fills whatever is missing.
+_BASE_DIR = Path(__file__).resolve().parent
+for _name in (".env", "Artist.env"):
+    load_dotenv(_BASE_DIR / _name, override=False)
 
 # ----------------------------------------------------------
 # Media link support for START_IMG / PING_IMG / ADD_IMG / RADIO_IMG / DEFAULT_THUMB
@@ -107,7 +113,8 @@ class Config:
         self.API_HASH: str = getenv("API_HASH", "")
         self.BOT_TOKEN: str = getenv("BOT_TOKEN", "")
         self.LOGGER_ID: int = int(getenv("LOGGER_ID", "0"))
-        self.OWNER_ID: int = int(getenv("OWNER_ID", "0"))
+        self.OWNER_ID: int = int(getenv("OWNER_ID", "0"))  # main owner (always from env)
+
 
         # Database
         self.MONGO_URL: str = getenv("MONGO_DB_URI", "")
@@ -128,15 +135,112 @@ class Config:
 
         # Excluded Chats
         self.EXCLUDED_CHATS: List[int] = self._parse_excluded_chats()
-2026
+
+        # Feature Flags
+        self.AUTO_END: bool = self._str_to_bool(getenv("AUTO_END", "False"))
+        self.AUTO_LEAVE: bool = self._str_to_bool(getenv("AUTO_LEAVE", "False"))
+        self.THUMB_GEN: bool = self._str_to_bool(getenv("THUMB_GEN", "True"))
+        self.VIDEO_PLAY: bool = self._str_to_bool(getenv("VIDEO_PLAY", "True"))
+        self.VIDEO_MAX_HEIGHT: int = self._parse_video_height()
+
+        # ArtistBots API t.me/Artistbots 
+        self.ARTISTBOTS_API_URL: str = getenv("ARTISTBOTS_API_URL", "https://api.artistbotsapi.bond")
+        self.ARTISTBOTS_KEY: str = getenv("ARTISTBOTS_KEY", "")
+        self.ENABLE_API: bool = self._str_to_bool(getenv("ENABLE_API", "True"))
+        self.ENABLE_COOKIES_FALLBACK: bool = self._str_to_bool(getenv("ENABLE_COOKIES_FALLBACK", "True"))
+        self.API_TIMEOUT: int = int(getenv("API_TIMEOUT", "60"))
+        self.API_STREAM_TIMEOUT: int = int(getenv("API_STREAM_TIMEOUT", "300"))
+
+        # SnehCache (B2 song cache Worker)
+        self.SNEH_BACKEND_URL: str = getenv("SNEH_BACKEND_URL", "").strip().rstrip("/")
+        self.SNEH_BACKEND_KEY: str = getenv("SNEH_BACKEND_KEY", "").strip()
+
+        # YouTube Cookies
+        self.COOKIES_URL: List[str] = self._parse_cookies()
+
+        # Images (jpg / png / webp / svg / gif / mp4 / webm ... links all supported)
+        # Only these URLs are needed -> used for DEFAULT_THUMB, PING_IMG, START_IMG,
+        # ADD_IMG, RADIO_IMG. A RANDOM one is picked each time.
+        # Env override: MEDIA_URLS="url1,url2,url3,url4"
+        self.MEDIA_URLS: List[str] = env_media_list("MEDIA_URLS", [
+            "https://artistbox.bond/f/uj4enj66.png",  # URL 1
+            "https://artistbox.bond/f/37z4213f.png",  # URL 2
+            "https://artistbox.bond/f/98q3faxn.png",  # URL 3
+            "https://artistbox.bond/f/yctsplb0.png",  # URL 4
+        ])
+
+        # Moderation
+        self.EXCLUDED_USERNAMES: List[str] = getenv("EXCLUDED_USERNAMES", "").split()
+
+    # Random media: a new URL every time, no repeat until all URLs have been shown
+    @property
+    def DEFAULT_THUMB(self) -> str:
+        return pick_media(self.MEDIA_URLS, key="DEFAULT_THUMB")
+
+    @property
+    def PING_IMG(self) -> str:
+        return pick_media(self.MEDIA_URLS, key="PING_IMG")
+
+    @property
+    def START_IMG(self) -> str:
+        return pick_media(self.MEDIA_URLS, key="START_IMG")
+
+    @property
+    def ADD_IMG(self) -> str:
+        return pick_media(self.MEDIA_URLS, key="ADD_IMG")
+
+    @property
+    def RADIO_IMG(self) -> str:
+        return pick_media(self.MEDIA_URLS, key="RADIO_IMG")
+
+    def _parse_video_height(self) -> int:
+        default_height = 1080
+        raw_value = getenv("VIDEO_MAX_HEIGHT", str(default_height))
+        try:
+            height = int(raw_value)
+        except (TypeError, ValueError):
+            return default_height
+        if height <= 0:
+            return 0
+        return max(480, min(height, 2160))
 
     def _parse_excluded_chats(self) -> List[int]:
-        """Parse comma- or space-separated Telegram chat IDs."""
-        raw = getenv("EXCLUDED_CHATS", "")
-        chat_ids: List[int] = []
-        for item in raw.replace(",", " ").split():
-            try:
-                chat_ids.append(int(item))
-            except (TypeError, ValueError):
-                continue
+        excluded = getenv("EXCLUDED_CHATS", "")
+        if not excluded:
+            return []
+        chat_ids = []
+        for chat_id in excluded.split(","):
+            chat_id = chat_id.strip()
+            if chat_id.lstrip('-').isdigit():
+                chat_ids.append(int(chat_id))
         return chat_ids
+
+    def _parse_cookies(self) -> List[str]:
+        cookie_str = getenv("COOKIE_URL", "")
+        if not cookie_str:
+            return []
+        valid_sources = ["batbin.me", "pastebin.com", "paste.ee", "rentry.co"]
+        return [url.strip() for url in cookie_str.split() if url.strip() and any(source in url for source in valid_sources)]
+
+    @staticmethod
+    def _str_to_bool(value: str) -> bool:
+        return value.lower() in ("true", "1", "yes", "y", "on")
+
+    def check(self) -> None:
+        required_vars = {
+            "API_ID": self.API_ID,
+            "API_HASH": self.API_HASH,
+            "BOT_TOKEN": self.BOT_TOKEN,
+            "MONGO_DB_URI": self.MONGO_URL,
+            "LOGGER_ID": self.LOGGER_ID,
+            "OWNER_ID": self.OWNER_ID,
+            "STRING_SESSION": self.SESSION1,
+        }
+        missing = [name for name, value in required_vars.items() if not value or (isinstance(value, int) and value == 0)]
+        if missing:
+            raise SystemExit(f"Missing required env vars: {', '.join(missing)}")
+        
+        if self.ENABLE_API and not self.ARTISTBOTS_KEY:
+            print("Warning: ENABLE_API is True but ARTISTBOTS_KEY is not set")
+
+
