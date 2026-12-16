@@ -129,3 +129,14 @@ class Config:
         # Excluded Chats
         self.EXCLUDED_CHATS: List[int] = self._parse_excluded_chats()
 2026
+
+    def _parse_excluded_chats(self) -> List[int]:
+        """Parse comma- or space-separated Telegram chat IDs."""
+        raw = getenv("EXCLUDED_CHATS", "")
+        chat_ids: List[int] = []
+        for item in raw.replace(",", " ").split():
+            try:
+                chat_ids.append(int(item))
+            except (TypeError, ValueError):
+                continue
+        return chat_ids
