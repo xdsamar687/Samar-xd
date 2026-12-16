@@ -74,7 +74,8 @@ class YouTube:
         if self.enable_api:
             logger.info(f"🔗 API URL: {self.api_url}")
             if self.artistbots_key:
-                logger.info("🔑 API Key: configured (value hidden)")
+                masked_key = self.artistbots_key[:8] + "..." if len(self.artistbots_key) > 8 else "***"
+                logger.info(f"🔑 API Key: {masked_key}")
             else:
                 logger.warning("⚠️ No API Key configured!")
         logger.info(f"🍪 Cookies Fallback: {'ENABLED' if self.enable_cookies_fallback else 'DISABLED'}")
@@ -734,8 +735,6 @@ class YouTube:
                 # Metadata extraction can fail for a valid YouTube URL even
                 # when the configured SMART-MUSIC-API can still stream it.
                 # Keep the video ID and let get_play_source() try the API.
-                if not video_id or not canonical_url:
-                    return None
                 logger.warning(
                     f"⚠️ Direct YouTube metadata lookup failed for {video_id}: "
                     f"{type(e).__name__}: {e}; trying API playback fallback"

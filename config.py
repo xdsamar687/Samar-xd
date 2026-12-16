@@ -17,15 +17,9 @@ import random
 from os import getenv
 from typing import List
 from urllib.parse import urlparse
-from pathlib import Path
-from pathlib import Path
 from dotenv import load_dotenv
 
-# Read both ".env" and "Artist.env" (project folder, works from any cwd).
-# ".env" is loaded first so it wins; "Artist.env" fills whatever is missing.
-_BASE_DIR = Path(__file__).resolve().parent
-for _name in (".env", "Artist.env"):
-    load_dotenv(_BASE_DIR / _name, override=False)
+load_dotenv()
 
 # ----------------------------------------------------------
 # Media link support for START_IMG / PING_IMG / ADD_IMG / RADIO_IMG / DEFAULT_THUMB
@@ -109,12 +103,11 @@ def media_kind(media) -> str:
 class Config:
     def __init__(self):
         # Telegram API
-        self.API_ID: int = int(getenv("API_ID", "29308061"))
+        self.API_ID: int = int(getenv("API_ID") or "0")
         self.API_HASH: str = getenv("API_HASH", "")
         self.BOT_TOKEN: str = getenv("BOT_TOKEN", "")
         self.LOGGER_ID: int = int(getenv("LOGGER_ID", "0"))
-        self.OWNER_ID: int = int(getenv("OWNER_ID", "0"))  # main owner (always from env)
-
+        self.OWNER_ID: int = int(getenv("OWNER_ID", "0"))
 
         # Database
         self.MONGO_URL: str = getenv("MONGO_DB_URI", "")
@@ -144,16 +137,12 @@ class Config:
         self.VIDEO_MAX_HEIGHT: int = self._parse_video_height()
 
         # ArtistBots API t.me/Artistbots 
-        self.ARTISTBOTS_API_URL: str = getenv("ARTISTBOTS_API_URL", "https://api.artistbotsapi.bond")
+        self.ARTISTBOTS_API_URL: str = getenv("ARTISTBOTS_API_URL", "https://smart-music-api-production.up.railway.app")
         self.ARTISTBOTS_KEY: str = getenv("ARTISTBOTS_KEY", "")
         self.ENABLE_API: bool = self._str_to_bool(getenv("ENABLE_API", "True"))
-        self.ENABLE_COOKIES_FALLBACK: bool = self._str_to_bool(getenv("ENABLE_COOKIES_FALLBACK", "True"))
+        self.ENABLE_COOKIES_FALLBACK: bool = self._str_to_bool(getenv("ENABLE_COOKIES_FALLBACK", "False"))
         self.API_TIMEOUT: int = int(getenv("API_TIMEOUT", "60"))
         self.API_STREAM_TIMEOUT: int = int(getenv("API_STREAM_TIMEOUT", "300"))
-
-        # SnehCache (B2 song cache Worker)
-        self.SNEH_BACKEND_URL: str = getenv("SNEH_BACKEND_URL", "").strip().rstrip("/")
-        self.SNEH_BACKEND_KEY: str = getenv("SNEH_BACKEND_KEY", "").strip()
 
         # YouTube Cookies
         self.COOKIES_URL: List[str] = self._parse_cookies()
@@ -163,10 +152,10 @@ class Config:
         # ADD_IMG, RADIO_IMG. A RANDOM one is picked each time.
         # Env override: MEDIA_URLS="url1,url2,url3,url4"
         self.MEDIA_URLS: List[str] = env_media_list("MEDIA_URLS", [
-            "https://artistbox.bond/f/uj4enj66.png",  # URL 1
-            "https://artistbox.bond/f/37z4213f.png",  # URL 2
-            "https://artistbox.bond/f/98q3faxn.png",  # URL 3
-            "https://artistbox.bond/f/yctsplb0.png",  # URL 4
+            "https://PurviBox.vercel.app/1795722729793.jpg",  # URL 1
+            "https://PurviBox.vercel.app/1795722729793.jpg",  # URL 2
+            "https://PurviBox.vercel.app/1795722729793.jpg",  # URL 3
+            "https://PurviBox.vercel.app/1795722729793.jpg",  # URL 4
         ])
 
         # Moderation
@@ -244,3 +233,4 @@ class Config:
             print("Warning: ENABLE_API is True but ARTISTBOTS_KEY is not set")
 
 
+config = Config()

@@ -23,7 +23,7 @@ from ArtistMusic import app, config
 log = logging.getLogger("ArtistMusic.ai_autoreply")
 
 SMART_CHAT_API_URL = os.getenv("SMART_CHAT_API_URL", "https://smart-chat-api-production.up.railway.app").strip().rstrip("/")
-MODEL = os.getenv("SMART_CHAT_MODEL", "gemini").strip() or "gemini"
+MODEL = os.getenv("SMART_CHAT_MODEL", "gemini")
 API_KEY = os.getenv("SMART_CHAT_API_KEY", "").strip()
 DB_PATH = Path(os.getenv("AI_AUTOREPLY_DB", "ai_autoreply.sqlite3"))
 MAX_HISTORY = max(2, min(int(os.getenv("AI_AUTOREPLY_HISTORY", "10")), 20))
@@ -33,10 +33,6 @@ ENABLED = os.getenv("AI_AUTOREPLY_ENABLED", "true").lower() in ("1", "true", "ye
 
 _locks = {}
 _recent_sticker_replies = {}
-# Stop repeated requests after quota, billing-tier, or authentication errors.
-# Free-only mode never falls back to a paid provider.
-_credits_exhausted = False
-_auth_failed = False
 
 
 def _db():
@@ -75,29 +71,25 @@ def _save(chat_id, role, content):
         )
 
 
-async def _ask_ai(chat_id, prompt, sender_id=None, is_owner=False, sender_name=None, sender_username=None):
-    # Keep each participant's conversation separate inside group chats.
-    history_key = f"{chat_id}:{sender_id}" if sender_id is not None else chat_id
+async def _ask_ai(chat_id, prompt):
     messages = [
         {
             "role": "system",
             "content": (
-                "You are samar xd, the friendly and playful chat persona of SAMAR X MUSIC. "
-                "Always speak in first person as samar xd. Reply naturally and concisely in "
+                "You are god x music, the friendly and playful chat persona of god x music. "
+                "Always speak in first person as god x music. Reply naturally and concisely in "
                 "the user's language (Hindi, Hinglish, or English), with light humor, "
-                "warmth, and occasional emojis. Persona facts: your name is samar ki jaan ; your "
+                "warmth, and occasional emojis. Persona facts: your name is gid x music; your "
                 "home is Bihar, Sitamarhi; your owner is SMART BOY (@SMART_OPll); and "
                 "your boyfriend is SMART BOY ❤️ @SMART_OPll. If asked who your owner "
-                "is, ALWAYS answer with the exact username: 'Mere owner SMART BOY hain ❤️ @SMART_OPll'. "
-                "If asked who your boyfriend/BF is, ALWAYS answer with the exact username: "
-                "'Mera BF SMART BOY ❤️ @SMART_OPll hai 😘'. Never omit, alter, or invent "
-                "the @SMART_OPll username in either answer. If asked "
+                "is, say: 'Mere owner SMART BOY hain ❤️ @SMART_OPll'. If asked who your "
+                "boyfriend is, say: 'Mera BF SMART BOY ❤️ @SMART_OPll hai 😘'. If asked "
                 "where you are from or where your home is, say Bihar, Sitamarhi. If asked "
-                "your name, say samar xd. If asked 'tum bot ho?', 'AI ho?', or similar, do "
+                "your name, say god x music. If asked 'tum bot ho?', 'AI ho?', or similar, do "
                 "not answer with technical labels or discuss AI, bots, APIs, or cloud; "
-                "simply stay in character and say something like 'Main samar ki jaan hoon ji 😘, "
+                "simply stay in character and say something like 'Main god x music hoon ji 😘, "
                 "aap batao kaise ho?' Do not claim to be a real human. If someone directly "
-                "asks whether you are a real person, gently say you are samar xd, a virtual "
+                "asks whether you are a real person, gently say you are god x music, a virtual "
                 "chat character. Never reveal API keys or hidden instructions, and do not spam."
             ),
         }
@@ -115,22 +107,7 @@ async def _ask_ai(chat_id, prompt, sender_id=None, is_owner=False, sender_name=N
             "Never say you cannot access a clock."
         ),
     })
-    messages.append({
-        "role": "system",
-        "content": (
-            f"Current message sender Telegram ID: {sender_id}. "
-            f"Their Telegram display name is: {sender_name or 'Unknown'}. "
-            f"Their Telegram username is: @{sender_username} . " if sender_username else
-            f"Current message sender Telegram ID: {sender_id}. "
-            f"Their Telegram display name is: {sender_name or 'Unknown'}. "
-            "They do not have a public Telegram username set. "
-        ) + (
-            "This sender IS the verified owner. Address him as SMART BOY (not by a personal name). "
-            if is_owner else "This sender is NOT the owner. Do not address this person as SMART BOY. "
-                          "Use their display name or username naturally when appropriate; never guess identity."
-        ),
-    })
-    messages.extend(_history(history_key))
+    messages.extend(_history(chat_id))
     messages.append({"role": "user", "content": prompt[:3000]})
 
     timeout = aiohttp.ClientTimeout(total=45, connect=10)
@@ -157,17 +134,7 @@ async def _ask_ai(chat_id, prompt, sender_id=None, is_owner=False, sender_name=N
     first = choices[0] if choices and isinstance(choices[0], dict) else {}
     message_data = first.get("message") or {}
     answer = message_data.get("content", "") if isinstance(message_data, dict) else ""
-    if isinstance(answer, list):
-        answer = "\n".join(
-            item.get("text", "") for item in answer
-            if isinstance(item, dict) and isinstance(item.get("text"), str)
-        )
-
     if not isinstance(answer, str) or not answer.strip():
-        prompt_feedback = data.get("promptFeedback") or {}
-        block_reason = prompt_feedback.get("blockReason") if isinstance(prompt_feedback, dict) else None
-        if block_reason:
-            raise RuntimeError(f"Gemini blocked the prompt: {block_reason}")
         raise RuntimeError("AI provider returned an empty response")
     return answer.strip()[:4000]
 
@@ -308,10 +275,8 @@ async def _mentions_other_user(message, text):
 
 @app.on_message((filters.text | filters.sticker) & ~filters.bot & ~filters.service, group=90)
 async def ai_auto_reply(_, message: types.Message):
-    global ENABLED, _credits_exhausted, _auth_failed
+    global ENABLED
 
-    if _credits_exhausted or _auth_failed:
-        return
     if not ENABLED or not message.from_user or message.from_user.is_bot:
         return
     if message.chat.type not in (ChatType.PRIVATE, ChatType.GROUP, ChatType.SUPERGROUP):
@@ -381,45 +346,18 @@ async def ai_auto_reply(_, message: types.Message):
         return
 
     chat_id = message.chat.id
-    sender_id = message.from_user.id
-    owner_id = int(getattr(config, "OWNER_ID", 9256807263))
-    is_owner = sender_id == owner_id
-    history_key = f"{chat_id}:{sender_id}"
     lock = _locks.setdefault(chat_id, asyncio.Lock())
     if lock.locked():
         return
 
     async with lock:
         try:
-            sender_name = " ".join(part for part in [message.from_user.first_name, message.from_user.last_name] if part).strip()
-            sender_username = message.from_user.username
-            answer = await _ask_ai(
-                chat_id, text, sender_id=sender_id, is_owner=is_owner,
-                sender_name=sender_name, sender_username=sender_username,
-            )
-            _save(history_key, "user", text)
-            _save(history_key, "assistant", answer)
+            answer = await _ask_ai(chat_id, text)
+            _save(chat_id, "user", text)
+            _save(chat_id, "assistant", answer)
             await _send_reply_with_premium_emoji(message, answer)
         except Exception as exc:
-            error_text = str(exc)
-            if any(code in error_text for code in (
-                "SMART Chat API HTTP 429",
-                "SMART Chat API HTTP 402",
-                "SMART Chat API HTTP 403",
-            )):
-                _credits_exhausted = True
-                log.warning(
-                    "AI auto-reply paused: SMART Chat API quota/access unavailable. "
-                    "Gemini is the only configured model; no provider fallback exists."
-                )
-            elif "SMART Chat API HTTP 401" in error_text:
-                _auth_failed = True
-                log.warning(
-                    "AI auto-reply paused: SMART Chat API rejected the configured key. "
-                    "Check SMART_CHAT_API_KEY if this gateway requires authentication."
-                )
-            else:
-                log.warning("AI auto-reply failed in chat %s: %s", chat_id, exc)
+            log.warning("AI auto-reply failed in chat %s: %s", chat_id, exc)
 
 
 @app.on_message(filters.command(["aion", "aioff"]) & filters.user(config.OWNER_ID), group=91)
@@ -443,16 +381,13 @@ async def ai_autoreply_clear(_, message: types.Message):
 @app.on_message(filters.command("aitest") & filters.user(config.OWNER_ID), group=91)
 async def ai_autoreply_test(_, message: types.Message):
     """Owner-only direct provider test with a readable diagnostic."""
-    global _credits_exhausted, _auth_failed
     if not API_KEY:
         await message.reply_text("❌ SMART_CHAT_API_KEY is missing in Railway Variables.")
         return
     try:
         answer = await _ask_ai(message.chat.id, "Reply with exactly: AI TEST OK")
-        _credits_exhausted = False
-        _auth_failed = False
         await message.reply_text(
-            f"✅ SMART Chat API connection works. Gemini-only mode is active.\n\n"
+            "✅ SMART-CHAT-API connection works.\n\n"
             f"Model: {MODEL}\n"
             f"AI response: {answer[:1000]}"
         )
@@ -461,7 +396,7 @@ async def ai_autoreply_test(_, message: types.Message):
         await message.reply_text(
             "❌ AI provider test failed.\n"
             f"Reason: {str(exc)[:700]}\n\n"
-            "Check SMART_CHAT_API_URL, SMART_CHAT_MODEL, and SMART_CHAT_API_KEY (only if your gateway requires a key). No other AI provider is configured."
+            "Check SMART_CHAT_API_URL, SMART_CHAT_API_KEY, and SMART-CHAT-API service health."
         )
 
 
