@@ -769,13 +769,15 @@ class YouTube:
                     url=canonical_url,
                     is_live=False,
                 )
-        cache_key = query
+        # Normalize equivalent queries so capitalization/extra spaces reuse the
+        # same result instead of triggering another YouTube search.
+        cache_key = " ".join(query.casefold().split())
         current_time = asyncio.get_running_loop().time()
 
-        # Check cache
+        # Keep popular/repeated searches warm for 30 minutes.
         if cache_key in self.search_cache:
             cached_result, cache_timestamp = self.search_cache[cache_key]
-            if current_time - cache_timestamp < 600:  # 10 minutes TTL
+            if current_time - cache_timestamp < 1800:  # 30 minutes TTL
                 fresh = replace(cached_result)
                 fresh.message_id = m_id
                 fresh.file_path = None
