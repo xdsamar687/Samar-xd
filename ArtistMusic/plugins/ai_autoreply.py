@@ -73,97 +73,48 @@ def _save(chat_id, role, content):
 
 
 async def _generate_image(prompt, message, status_msg=None):
-    """Generate through AI Horde, automatically retrying once after a long queue wait."""
-    import base64
+    """Generate an image with Pollinations' no-key classic free image API."""
     import tempfile
+    from urllib.parse import quote
 
-    headers = {
-        "apikey": os.getenv("AI_HORDE_API_KEY", "0000000000").strip() or "0000000000",
-        "Client-Agent": "Samar-xd:1.0:SMART_BOY",
-    }
-    timeout = aiohttp.ClientTimeout(total=660, connect=15)
-    payload = {
-        "prompt": prompt[:1200],
-        "params": {"width": 512, "height": 512, "steps": 20, "cfg_scale": 7},
-        "nsfw": False,
-        "censor_nsfw": True,
-    }
+    timeout = aiohttp.ClientTimeout(total=240, connect=20)
+    encoded_prompt = quote((prompt or "beautiful digital art")[:1000], safe="")
+    url = f"https://image.pollinations.ai/prompt/{encoded_prompt}"
 
-    image_data = None
+    if status_msg:
+        try:
+            await status_msg.edit_text("🎨 Free AI se DP ban rahi hai…")
+        except Exception:
+            pass
+
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.post(
-            "https://aihorde.net/api/v2/generate/async",
-            headers=headers,
-            json=payload,
+        async with session.get(
+            url,
+            params={"width": 768, "height": 768},
+            headers={"Accept": "image/*"},
+            allow_redirects=True,
         ) as response:
-            data = await response.json(content_type=None)
-            if response.status not in (200, 202) or not isinstance(data, dict) or not data.get("id"):
-                detail = data.get("message") or data.get("error") or str(data)[:180]
-                raise RuntimeError(f"AI Horde request failed ({response.status}): {detail}")
-            request_id = data["id"]
-
-        # Keep checking the SAME job. Submitting duplicate jobs after a timeout
-        # only makes the free queue slower and can leave the user waiting forever.
-        done = False
-        last_queue_update = None
-        for poll in range(120):  # up to 10 minutes
-            await asyncio.sleep(5)
-            async with session.get(
-                f"https://aihorde.net/api/v2/generate/check/{request_id}",
-                headers=headers,
-            ) as response:
-                status = await response.json(content_type=None)
-            if not isinstance(status, dict):
-                raise RuntimeError("AI Horde returned an invalid status.")
-            if status.get("faulted"):
-                raise RuntimeError("AI Horde could not generate this image. Please try another prompt.")
-            if status.get("done"):
-                done = True
-                break
-
-            queue_position = status.get("queue_position")
-            if status_msg and queue_position is not None and queue_position != last_queue_update:
-                last_queue_update = queue_position
+            content_type = (response.headers.get("Content-Type") or "").lower()
+            if response.status != 200 or not content_type.startswith("image/"):
+                detail = ""
                 try:
-                    await status_msg.edit_text(
-                        f"🎨 DP queue mein hai… Position: {queue_position}"
-                    )
+                    body = await response.text()
+                    detail = body[:180]
                 except Exception:
                     pass
+                if response.status in (402, 429):
+                    raise RuntimeError(
+                        "Free image limit reached. Wait 45 seconds, then try again."
+                    )
+                raise RuntimeError(
+                    f"Free image API failed ({response.status}). {detail}".strip()
+                )
+            raw = await response.read()
 
-        if not done:
-            raise RuntimeError(
-                "Free AI queue is taking too long. Please try again later or configure AI_HORDE_API_KEY."
-            )
+    if not raw:
+        raise RuntimeError("Image API returned an empty image.")
 
-        async with session.get(
-            f"https://aihorde.net/api/v2/generate/status/{request_id}",
-            headers=headers,
-        ) as response:
-            result = await response.json(content_type=None)
-            if response.status != 200 or not isinstance(result, dict):
-                raise RuntimeError("Could not retrieve the generated image.")
-        generations = result.get("generations") or []
-        if not generations or not generations[0].get("img"):
-            raise RuntimeError("AI Horde completed without returning an image.")
-        image_data = generations[0]["img"]
-
-    suffix = ".webp"
-    if isinstance(image_data, str) and image_data.startswith("data:") and "," in image_data:
-        mime = image_data[5:].split(";", 1)[0].lower()
-        suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}.get(mime, ".webp")
-        image_data = image_data.split(",", 1)[1]
-    try:
-        raw = base64.b64decode(image_data, validate=True)
-    except Exception as exc:
-        raise RuntimeError("AI Horde returned an unsupported image format.") from exc
-    if raw.startswith(b"\x89PNG"):
-        suffix = ".png"
-    elif raw.startswith(b"\xff\xd8\xff"):
-        suffix = ".jpg"
-    elif raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
-        suffix = ".webp"
-
+    suffix = ".png" if "png" in content_type else ".webp" if "webp" in content_type else ".jpg"
     temp = tempfile.NamedTemporaryFile(prefix="samar_ai_", suffix=suffix, delete=False)
     try:
         temp.write(raw)
