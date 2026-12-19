@@ -49,6 +49,8 @@ class YouTube:
         self.enable_cookies_fallback = config.ENABLE_COOKIES_FALLBACK
         self.api_timeout = config.API_TIMEOUT
         self.api_stream_timeout = config.API_STREAM_TIMEOUT
+        # Reuse one keep-alive HTTP session so API calls avoid repeated TCP/TLS setup.
+        self._http_session = None
 
         # Same (video_id, video) ke parallel downloads ko ek hi task se serve karne ke liye
         self._inflight: dict[tuple[str, bool], asyncio.Future] = {}
@@ -179,6 +181,23 @@ class YouTube:
         logger.debug(f"Using cookie file: {cookie_file}")
         return cookie_file
 
+    async def _get_http_session(self):
+        """Return a shared keep-alive session for lower-latency API requests."""
+        if self._http_session is None or self._http_session.closed:
+            connector = aiohttp.TCPConnector(
+                limit=50,
+                limit_per_host=20,
+                ttl_dns_cache=300,
+                keepalive_timeout=30,
+                enable_cleanup_closed=True,
+            )
+            self._http_session = aiohttp.ClientSession(
+                connector=connector,
+                timeout=aiohttp.ClientTimeout(total=self.api_stream_timeout),
+                headers={"Connection": "keep-alive"},
+            )
+        return self._http_session
+
     async def save_cookies(self, urls: list[str]) -> None:
         """Save cookies from URLs to files."""
         logger.info("🍪 Saving cookies from urls...")
@@ -288,9 +307,9 @@ class YouTube:
         endpoint = f"{self.api_url.rstrip('/')}/stream"
 
         try:
-            timeout = aiohttp.ClientTimeout(total=self.api_timeout)
-            async with aiohttp.ClientSession() as session:
-                async with session.get(endpoint, params=params, timeout=timeout) as response:
+            timeout = aiohttp.ClientTimeout(total=self.api_timeout, connect=4, sock_connect=4, sock_read=self.api_timeout)
+            session = await self._get_http_session()
+            async with session.get(endpoint, params=params, timeout=timeout) as response:
                     if response.status != 200:
                         body = (await response.text())[:300]
                         logger.warning(
@@ -388,8 +407,8 @@ class YouTube:
                 logger.warning("No ArtistBots API key configured!")
                 return None
             
-            async with aiohttp.ClientSession() as session:
-                api_endpoint = f"{self.api_url.rstrip('/')}/download"
+            session = await self._get_http_session()
+            api_endpoint = f"{self.api_url.rstrip('/')}/download"
                 logger.debug(f"Calling API: {api_endpoint}")
                 
                 async with session.get(
