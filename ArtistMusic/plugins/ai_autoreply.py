@@ -72,8 +72,8 @@ def _save(chat_id, role, content):
 
 
 
-async def _generate_image(prompt, message):
-    """Generate an image through the free, volunteer-run AI Horde service."""
+async def _generate_image(prompt, message, status_msg=None):
+    """Generate through AI Horde, automatically retrying once after a long queue wait."""
     import base64
     import tempfile
 
@@ -81,7 +81,7 @@ async def _generate_image(prompt, message):
         "apikey": os.getenv("AI_HORDE_API_KEY", "0000000000").strip() or "0000000000",
         "Client-Agent": "Samar-xd:1.0:SMART_BOY",
     }
-    timeout = aiohttp.ClientTimeout(total=210, connect=15)
+    timeout = aiohttp.ClientTimeout(total=660, connect=15)
     payload = {
         "prompt": prompt[:1200],
         "params": {"width": 512, "height": 512, "steps": 20, "cfg_scale": 7},
@@ -89,58 +89,72 @@ async def _generate_image(prompt, message):
         "censor_nsfw": True,
     }
 
+    image_data = None
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.post(
-            "https://aihorde.net/api/v2/generate/async",
-            headers=headers,
-            json=payload,
-        ) as response:
-            data = await response.json(content_type=None)
-            if response.status not in (200, 202) or not isinstance(data, dict) or not data.get("id"):
-                detail = data.get("message") or data.get("error") or str(data)[:180]
-                raise RuntimeError(f"AI Horde request failed ({response.status}): {detail}")
-            request_id = data["id"]
-
-        for _ in range(36):
-            await asyncio.sleep(5)
-            async with session.get(
-                f"https://aihorde.net/api/v2/generate/check/{request_id}",
+        for attempt in range(2):
+            async with session.post(
+                "https://aihorde.net/api/v2/generate/async",
                 headers=headers,
+                json=payload,
             ) as response:
-                status = await response.json(content_type=None)
-            if not isinstance(status, dict):
-                raise RuntimeError("AI Horde returned an invalid status.")
-            if status.get("faulted"):
-                raise RuntimeError("AI Horde could not generate this image. Please try another prompt.")
-            if status.get("done"):
-                break
-        else:
-            raise RuntimeError("Image is still waiting in the free queue. Please try again later.")
+                data = await response.json(content_type=None)
+                if response.status not in (200, 202) or not isinstance(data, dict) or not data.get("id"):
+                    detail = data.get("message") or data.get("error") or str(data)[:180]
+                    raise RuntimeError(f"AI Horde request failed ({response.status}): {detail}")
+                request_id = data["id"]
 
-        async with session.get(
-            f"https://aihorde.net/api/v2/generate/status/{request_id}",
-            headers=headers,
-        ) as response:
-            result = await response.json(content_type=None)
-            if response.status != 200 or not isinstance(result, dict):
-                raise RuntimeError("Could not retrieve the generated image.")
-        generations = result.get("generations") or []
-        if not generations or not generations[0].get("img"):
-            raise RuntimeError("AI Horde completed without returning an image.")
-        image_data = generations[0]["img"]
+            done = False
+            for poll in range(36):
+                await asyncio.sleep(5)
+                async with session.get(
+                    f"https://aihorde.net/api/v2/generate/check/{request_id}",
+                    headers=headers,
+                ) as response:
+                    status = await response.json(content_type=None)
+                if not isinstance(status, dict):
+                    raise RuntimeError("AI Horde returned an invalid status.")
+                if status.get("faulted"):
+                    raise RuntimeError("AI Horde could not generate this image. Please try another prompt.")
+                if status.get("done"):
+                    done = True
+                    break
+
+            if done:
+                async with session.get(
+                    f"https://aihorde.net/api/v2/generate/status/{request_id}",
+                    headers=headers,
+                ) as response:
+                    result = await response.json(content_type=None)
+                    if response.status != 200 or not isinstance(result, dict):
+                        raise RuntimeError("Could not retrieve the generated image.")
+                generations = result.get("generations") or []
+                if not generations or not generations[0].get("img"):
+                    raise RuntimeError("AI Horde completed without returning an image.")
+                image_data = generations[0]["img"]
+                break
+
+            if attempt == 0:
+                log.info("AI Horde request %s is still queued; automatically submitting one retry.", request_id)
+                if status_msg:
+                    try:
+                        await status_msg.edit_text("⏳ Free AI queue busy hai. Main automatically ek baar retry kar raha hoon…")
+                    except Exception:
+                        pass
+            else:
+                raise RuntimeError("Free AI queue is still busy after an automatic retry. Please try again later.")
 
     suffix = ".webp"
     if isinstance(image_data, str) and image_data.startswith("data:") and "," in image_data:
         mime = image_data[5:].split(";", 1)[0].lower()
-        suffix = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" }.get(mime, ".webp")
+        suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}.get(mime, ".webp")
         image_data = image_data.split(",", 1)[1]
     try:
         raw = base64.b64decode(image_data, validate=True)
     except Exception as exc:
         raise RuntimeError("AI Horde returned an unsupported image format.") from exc
-    if raw.startswith(b"\\x89PNG"):
+    if raw.startswith(b"\x89PNG"):
         suffix = ".png"
-    elif raw.startswith(b"\\xff\\xd8\\xff"):
+    elif raw.startswith(b"\xff\xd8\xff"):
         suffix = ".jpg"
     elif raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
         suffix = ".webp"
@@ -445,7 +459,7 @@ async def ai_auto_reply(_, message: types.Message):
                 return
             try:
                 status_msg = await message.reply_text("🎨 Your image is entering the free AI queue…")
-                await _generate_image(prompt, message)
+                await _generate_image(prompt, message, status_msg)
                 await status_msg.delete()
             except Exception as exc:
                 log.warning("AI image generation failed in chat %s: %s", message.chat.id, exc)
@@ -463,7 +477,7 @@ async def ai_auto_reply(_, message: types.Message):
             prompt = text
         try:
             status_msg = await message.reply_text("🎨 Your image is entering the free AI queue…")
-            await _generate_image(prompt, message)
+            await _generate_image(prompt, message, status_msg)
             await status_msg.delete()
         except Exception as exc:
             log.warning("AI image generation failed in chat %s: %s", message.chat.id, exc)
