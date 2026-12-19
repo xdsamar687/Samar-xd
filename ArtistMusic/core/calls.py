@@ -183,7 +183,9 @@ class TgCall(PyTgCalls):
         """
         client = await db.get_assistant(chat_id)
         _lang = await lang.get_lang_for(getattr(media, "user_id", None), chat_id)
-        await db.get_autoplay(chat_id)  # warm cache for the autoplay button
+        # Warm the autoplay-button cache in the background; it is not required
+        # to start audio playback, so do not block the voice-chat startup on DB I/O.
+        asyncio.create_task(db.get_autoplay(chat_id))
 
         # Determine where messages should go:
         # - If message_chat_id provided (channel play): send to group
