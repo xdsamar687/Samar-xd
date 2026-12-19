@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import aiohttp
-from pyrogram import filters, types
+from pyrogram import StopPropagation, filters, types
 from pyrogram.enums import ChatType
 
 from ArtistMusic import app, config
@@ -333,6 +333,7 @@ async def identify_sender_by_telegram_id(_, message: types.Message):
         answer = f"Aap {profile_name} ho! 😊"
 
     await message.reply_text(answer, quote=True)
+    raise StopPropagation
 
 
 @app.on_message((filters.text | filters.sticker) & ~filters.bot & ~filters.service, group=90)
