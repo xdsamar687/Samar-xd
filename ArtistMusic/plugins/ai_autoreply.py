@@ -72,76 +72,6 @@ def _save(chat_id, role, content):
 
 
 
-async def _generate_image(prompt, message, status_msg=None):
-    """Generate an image with Pollinations' no-key classic free image API."""
-    import tempfile
-    from urllib.parse import quote
-
-    timeout = aiohttp.ClientTimeout(total=240, connect=20)
-    encoded_prompt = quote((prompt or "beautiful digital art")[:1000], safe="")
-    url = f"https://image.pollinations.ai/prompt/{encoded_prompt}"
-
-    if status_msg:
-        try:
-            await status_msg.edit_text("🎨 Free AI se DP ban rahi hai…")
-        except Exception:
-            pass
-
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.get(
-            url,
-            params={"width": 768, "height": 768},
-            headers={"Accept": "image/*"},
-            allow_redirects=True,
-        ) as response:
-            content_type = (response.headers.get("Content-Type") or "").lower()
-            if response.status != 200 or not content_type.startswith("image/"):
-                detail = ""
-                try:
-                    body = await response.text()
-                    detail = body[:180]
-                except Exception:
-                    pass
-                if response.status in (402, 429):
-                    raise RuntimeError(
-                        "Free image limit reached. Wait 45 seconds, then try again."
-                    )
-                raise RuntimeError(
-                    f"Free image API failed ({response.status}). {detail}".strip()
-                )
-            raw = await response.read()
-
-    if not raw:
-        raise RuntimeError("Image API returned an empty image.")
-
-    suffix = ".png" if "png" in content_type else ".webp" if "webp" in content_type else ".jpg"
-    temp = tempfile.NamedTemporaryFile(prefix="samar_ai_", suffix=suffix, delete=False)
-    try:
-        temp.write(raw)
-        temp.close()
-        await app.send_photo(
-            chat_id=message.chat.id,
-            photo=temp.name,
-            caption="✨ AI image generated for you • SMART BOY",
-            reply_to_message_id=message.id,
-        )
-    finally:
-        try:
-            os.unlink(temp.name)
-        except OSError:
-            pass
-
-
-def _is_image_request(text):
-    value = (text or "").strip().lower()
-    if value.startswith("/imagine") or value.startswith("/image"):
-        return True
-    return bool(re.search(
-        r"(?:\b(?:dp|logo|wallpaper|poster|image|picture|photo|avatar|portrait)\b.{0,45}\b(?:banao|bana|create|generate|draw|design|make)\b)"
-        r"|(?:\b(?:banao|bana\s*do|bana\s*de|generate|create|draw|design|make)\b.{0,55}\b(?:dp|logo|wallpaper|poster|image|picture|photo|avatar|tasveer|pic)\b)"
-        r"|(?:\b(?:tasveer|pic)\b.{0,35}\b(?:banao|bana\s*do|generate|create)\b)",
-        value,
-    ))
 
 
 async def _ask_ai(chat_id, prompt):
@@ -400,37 +330,8 @@ async def ai_auto_reply(_, message: types.Message):
         return
 
     text = (message.text or message.caption or "").strip()
+    # Ignore bot commands; image-generation commands/features have been removed.
     if text.startswith("/"):
-        if text.lower().startswith(("/imagine", "/image")):
-            prompt = re.sub(r"^/(?:imagine|image)\s*", "", text, flags=re.I).strip()
-            if not prompt:
-                await message.reply_text("🎨 Example: /imagine a neon 3D SMART BOY logo, pink and blue glow")
-                return
-            try:
-                status_msg = await message.reply_text("🎨 Your image is entering the free AI queue…")
-                await _generate_image(prompt, message, status_msg)
-                await status_msg.delete()
-            except Exception as exc:
-                log.warning("AI image generation failed in chat %s: %s", message.chat.id, exc)
-                await message.reply_text(f"❌ Image generation failed: {str(exc)[:250]}")
-            return
-        return
-
-    if _is_image_request(text):
-        prompt = re.sub(
-            r"(?i)\b(?:please|plz|banao|bana\s*do|bana\s*de|generate|create|draw|design|make|mere\s*liye)\b",
-            " ",
-            text,
-        ).strip(" ,.!-")
-        if not prompt:
-            prompt = text
-        try:
-            status_msg = await message.reply_text("🎨 Your image is entering the free AI queue…")
-            await _generate_image(prompt, message, status_msg)
-            await status_msg.delete()
-        except Exception as exc:
-            log.warning("AI image generation failed in chat %s: %s", message.chat.id, exc)
-            await message.reply_text(f"❌ Image generation failed: {str(exc)[:250]}")
         return
 
     # In groups, answer standalone text messages and follow-ups to Navya's
