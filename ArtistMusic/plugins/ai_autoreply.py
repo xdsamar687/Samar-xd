@@ -439,7 +439,7 @@ async def ai_auto_reply(_, message: types.Message):
     text = (message.text or message.caption or "").strip()
     if text.startswith("/"):
         if text.lower().startswith(("/imagine", "/image")):
-            prompt = re.sub(r"^/(?:imagine|image)\\s*", "", text, flags=re.I).strip()
+            prompt = re.sub(r"^/(?:imagine|image)\s*", "", text, flags=re.I).strip()
             if not prompt:
                 await message.reply_text("🎨 Example: /imagine a neon 3D SMART BOY logo, pink and blue glow")
                 return
@@ -455,7 +455,7 @@ async def ai_auto_reply(_, message: types.Message):
 
     if _is_image_request(text):
         prompt = re.sub(
-            r"(?i)\\b(?:please|plz|banao|bana\\s*do|bana\\s*de|generate|create|draw|design|make|mere\\s*liye)\\b",
+            r"(?i)\b(?:please|plz|banao|bana\s*do|bana\s*de|generate|create|draw|design|make|mere\s*liye)\b",
             " ",
             text,
         ).strip(" ,.!-")
