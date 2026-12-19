@@ -500,11 +500,11 @@ class YouTube:
                     return None
 
         except asyncio.TimeoutError:
-        logger.error(f"⏰ API timeout for {video_id} after {self.api_stream_timeout} seconds")
-        return None
+            logger.error(f"⏰ API timeout for {video_id} after {self.api_stream_timeout} seconds")
+            return None
         except aiohttp.ClientError as e:
-        logger.error(f"🌐 API client error for {video_id}: {e}")
-        return None
+            logger.error(f"🌐 API client error for {video_id}: {e}")
+            return None
         except Exception as e:
             logger.error(f"❌ API download failed for {video_id}: {type(e).__name__}: {e}")
             return None
