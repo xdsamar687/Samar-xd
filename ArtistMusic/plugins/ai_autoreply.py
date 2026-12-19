@@ -91,57 +91,62 @@ async def _generate_image(prompt, message, status_msg=None):
 
     image_data = None
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        for attempt in range(2):
-            async with session.post(
-                "https://aihorde.net/api/v2/generate/async",
+        async with session.post(
+            "https://aihorde.net/api/v2/generate/async",
+            headers=headers,
+            json=payload,
+        ) as response:
+            data = await response.json(content_type=None)
+            if response.status not in (200, 202) or not isinstance(data, dict) or not data.get("id"):
+                detail = data.get("message") or data.get("error") or str(data)[:180]
+                raise RuntimeError(f"AI Horde request failed ({response.status}): {detail}")
+            request_id = data["id"]
+
+        # Keep checking the SAME job. Submitting duplicate jobs after a timeout
+        # only makes the free queue slower and can leave the user waiting forever.
+        done = False
+        last_queue_update = None
+        for poll in range(120):  # up to 10 minutes
+            await asyncio.sleep(5)
+            async with session.get(
+                f"https://aihorde.net/api/v2/generate/check/{request_id}",
                 headers=headers,
-                json=payload,
             ) as response:
-                data = await response.json(content_type=None)
-                if response.status not in (200, 202) or not isinstance(data, dict) or not data.get("id"):
-                    detail = data.get("message") or data.get("error") or str(data)[:180]
-                    raise RuntimeError(f"AI Horde request failed ({response.status}): {detail}")
-                request_id = data["id"]
-
-            done = False
-            for poll in range(36):
-                await asyncio.sleep(5)
-                async with session.get(
-                    f"https://aihorde.net/api/v2/generate/check/{request_id}",
-                    headers=headers,
-                ) as response:
-                    status = await response.json(content_type=None)
-                if not isinstance(status, dict):
-                    raise RuntimeError("AI Horde returned an invalid status.")
-                if status.get("faulted"):
-                    raise RuntimeError("AI Horde could not generate this image. Please try another prompt.")
-                if status.get("done"):
-                    done = True
-                    break
-
-            if done:
-                async with session.get(
-                    f"https://aihorde.net/api/v2/generate/status/{request_id}",
-                    headers=headers,
-                ) as response:
-                    result = await response.json(content_type=None)
-                    if response.status != 200 or not isinstance(result, dict):
-                        raise RuntimeError("Could not retrieve the generated image.")
-                generations = result.get("generations") or []
-                if not generations or not generations[0].get("img"):
-                    raise RuntimeError("AI Horde completed without returning an image.")
-                image_data = generations[0]["img"]
+                status = await response.json(content_type=None)
+            if not isinstance(status, dict):
+                raise RuntimeError("AI Horde returned an invalid status.")
+            if status.get("faulted"):
+                raise RuntimeError("AI Horde could not generate this image. Please try another prompt.")
+            if status.get("done"):
+                done = True
                 break
 
-            if attempt == 0:
-                log.info("AI Horde request %s is still queued; automatically submitting one retry.", request_id)
-                if status_msg:
-                    try:
-                        await status_msg.edit_text("⏳ Free AI queue busy hai. Main automatically ek baar retry kar raha hoon…")
-                    except Exception:
-                        pass
-            else:
-                raise RuntimeError("Free AI queue is still busy after an automatic retry. Please try again later.")
+            queue_position = status.get("queue_position")
+            if status_msg and queue_position is not None and queue_position != last_queue_update:
+                last_queue_update = queue_position
+                try:
+                    await status_msg.edit_text(
+                        f"🎨 DP queue mein hai… Position: {queue_position}"
+                    )
+                except Exception:
+                    pass
+
+        if not done:
+            raise RuntimeError(
+                "Free AI queue is taking too long. Please try again later or configure AI_HORDE_API_KEY."
+            )
+
+        async with session.get(
+            f"https://aihorde.net/api/v2/generate/status/{request_id}",
+            headers=headers,
+        ) as response:
+            result = await response.json(content_type=None)
+            if response.status != 200 or not isinstance(result, dict):
+                raise RuntimeError("Could not retrieve the generated image.")
+        generations = result.get("generations") or []
+        if not generations or not generations[0].get("img"):
+            raise RuntimeError("AI Horde completed without returning an image.")
+        image_data = generations[0]["img"]
 
     suffix = ".webp"
     if isinstance(image_data, str) and image_data.startswith("data:") and "," in image_data:
