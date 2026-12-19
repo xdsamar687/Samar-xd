@@ -275,6 +275,66 @@ async def _mentions_other_user(message, text):
     return False
 
 
+# Resolve a sender's visible Telegram profile name directly from their numeric ID.
+# Telegram exposes first_name/last_name for users who send the bot a message;
+# this does not reveal a private or legal name.
+def _remember_telegram_user(user):
+    display_name = " ".join(
+        part for part in (getattr(user, "first_name", None), getattr(user, "last_name", None))
+        if part
+    ).strip()
+    username = getattr(user, "username", None)
+    with _db() as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS telegram_users (
+                user_id INTEGER PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                username TEXT,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        conn.execute(
+            """INSERT INTO telegram_users(user_id, display_name, username, updated_at)
+               VALUES(?, ?, ?, CURRENT_TIMESTAMP)
+               ON CONFLICT(user_id) DO UPDATE SET
+                   display_name=excluded.display_name,
+                   username=excluded.username,
+                   updated_at=CURRENT_TIMESTAMP""",
+            (user.id, display_name or (f"@{username}" if username else str(user.id)), username),
+        )
+    return display_name or (f"@{username}" if username else str(user.id))
+
+
+@app.on_message(filters.text & ~filters.bot & ~filters.service, group=89)
+async def identify_sender_by_telegram_id(_, message: types.Message):
+    """Answer identity questions from Telegram's sender ID/profile, without an AI call."""
+    if not ENABLED or not message.from_user:
+        return
+    if message.chat.type not in (ChatType.PRIVATE, ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    if message.chat.type != ChatType.PRIVATE and not GROUPS_ENABLED:
+        return
+
+    text = (message.text or "").strip().lower()
+    if not re.search(
+        r"\b(mera naam|my name|main kaun|mai kaun|main kon|mai kon|who am i|what is my name)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return
+
+    user = message.from_user
+    profile_name = _remember_telegram_user(user)
+    if user.id == config.OWNER_ID:
+        answer = "Aap SMART BOY ho, mere owner! ❤️"
+    elif re.search(r"\b(mera naam|my name|what is my name)\b", text, re.IGNORECASE):
+        answer = f"Aapka Telegram profile name {profile_name} hai! 😊"
+    else:
+        answer = f"Aap {profile_name} ho! 😊"
+
+    await message.reply_text(answer, quote=True)
+
+
 @app.on_message((filters.text | filters.sticker) & ~filters.bot & ~filters.service, group=90)
 async def ai_auto_reply(_, message: types.Message):
     global ENABLED
