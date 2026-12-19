@@ -129,14 +129,23 @@ async def _generate_image(prompt, message):
             raise RuntimeError("AI Horde completed without returning an image.")
         image_data = generations[0]["img"]
 
+    suffix = ".webp"
     if isinstance(image_data, str) and image_data.startswith("data:") and "," in image_data:
+        mime = image_data[5:].split(";", 1)[0].lower()
+        suffix = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" }.get(mime, ".webp")
         image_data = image_data.split(",", 1)[1]
     try:
         raw = base64.b64decode(image_data, validate=True)
     except Exception as exc:
         raise RuntimeError("AI Horde returned an unsupported image format.") from exc
+    if raw.startswith(b"\\x89PNG"):
+        suffix = ".png"
+    elif raw.startswith(b"\\xff\\xd8\\xff"):
+        suffix = ".jpg"
+    elif raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        suffix = ".webp"
 
-    temp = tempfile.NamedTemporaryFile(prefix="samar_ai_", suffix=".webp", delete=False)
+    temp = tempfile.NamedTemporaryFile(prefix="samar_ai_", suffix=suffix, delete=False)
     try:
         temp.write(raw)
         temp.close()
