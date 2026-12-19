@@ -253,15 +253,15 @@ class TgCall(PyTgCalls):
         # PERFORMANCE FIX: Increased buffers prevent stuttering/lagging during playback
         if seek_time > 1:
             # Seeking: Still need buffers but skip to position first
-            ffmpeg_params = f"-ss {seek_time} -probesize 10M -analyzeduration 5M -rtbufsize 5M -fflags +genpts+igndts"
+            ffmpeg_params = f"-ss {seek_time} -probesize 32K -analyzeduration 500K -rtbufsize 1M -fflags +genpts+igndts"
         else:
             # Normal playback with aggressive buffering:
-            # - probesize 10M: Large input buffer (prevents underruns)
-            # - analyzeduration 5M: Analyze more data (better format detection)
-            # - rtbufsize 5M: Real-time buffer (crucial for network streams)
+            # - probesize 10M: Small input probe for faster stream startup
+            # - analyzeduration 5M: Shorter analysis window to reduce startup delay
+            # - rtbufsize 5M: Moderate real-time buffer for network streams
             # - fflags +genpts+igndts: Generate PTS, ignore DTS (smooth playback)
             # - sync ext: External sync (reduces A/V desync)
-            ffmpeg_params = "-probesize 10M -analyzeduration 5M -rtbufsize 5M -fflags +genpts+igndts -sync ext"
+            ffmpeg_params = "-probesize 32K -analyzeduration 500K -rtbufsize 1M -fflags +genpts+igndts -sync ext"
 
         # URL source: auto-reconnect if the connection drops mid-song
         _src = str(media.file_path)
