@@ -310,27 +310,27 @@ class YouTube:
             timeout = aiohttp.ClientTimeout(total=self.api_timeout, connect=4, sock_connect=4, sock_read=self.api_timeout)
             session = await self._get_http_session()
             async with session.get(endpoint, params=params, timeout=timeout) as response:
-                    if response.status != 200:
-                        body = (await response.text())[:300]
-                        logger.warning(
-                            f"⚠️ [STREAM API] HTTP {response.status} for {video_id}: {body}"
-                        )
-                        return None
+                if response.status != 200:
+                    body = (await response.text())[:300]
+                    logger.warning(
+                        f"⚠️ [STREAM API] HTTP {response.status} for {video_id}: {body}"
+                    )
+                    return None
 
-                    content_type = (response.headers.get("content-type") or "").lower()
-                    if "json" not in content_type:
-                        logger.warning(
-                            f"⚠️ [STREAM API] Unexpected content type for {video_id}: {content_type}"
-                        )
-                        return None
+                content_type = (response.headers.get("content-type") or "").lower()
+                if "json" not in content_type:
+                    logger.warning(
+                        f"⚠️ [STREAM API] Unexpected content type for {video_id}: {content_type}"
+                    )
+                    return None
 
-                    payload = await response.json(content_type=None)
-                    stream_url = payload.get("url") if isinstance(payload, dict) else None
-                    if not isinstance(stream_url, str) or not stream_url.startswith(("https://", "http://")):
-                        logger.warning(f"⚠️ [STREAM API] Missing/invalid stream URL for {video_id}")
-                        return None
+                payload = await response.json(content_type=None)
+                stream_url = payload.get("url") if isinstance(payload, dict) else None
+                if not isinstance(stream_url, str) or not stream_url.startswith(("https://", "http://")):
+                    logger.warning(f"⚠️ [STREAM API] Missing/invalid stream URL for {video_id}")
+                    return None
 
-                    return stream_url
+                return stream_url
         except asyncio.TimeoutError:
             logger.warning(f"⏰ [STREAM API] Timed out resolving {video_id}")
         except Exception as e:
@@ -409,102 +409,102 @@ class YouTube:
             
             session = await self._get_http_session()
             api_endpoint = f"{self.api_url.rstrip('/')}/download"
-                logger.debug(f"Calling API: {api_endpoint}")
+            logger.debug(f"Calling API: {api_endpoint}")
+            
+            async with session.get(
+                api_endpoint,
+                params=params,
+                timeout=aiohttp.ClientTimeout(total=self.api_stream_timeout),
+            ) as response:
+                logger.debug(f"API response status: {response.status}")
                 
-                async with session.get(
-                    api_endpoint,
-                    params=params,
-                    timeout=aiohttp.ClientTimeout(total=self.api_stream_timeout),
-                ) as response:
-                    logger.debug(f"API response status: {response.status}")
-                    
-                    if response.status != 200:
-                        try:
-                            error_text = await response.text()
-                            logger.error(f"API returned status {response.status}: {error_text[:200]}")
-                        except Exception:
-                            logger.error(f"API returned status {response.status}")
+                if response.status != 200:
+                    try:
+                        error_text = await response.text()
+                        logger.error(f"API returned status {response.status}: {error_text[:200]}")
+                    except Exception:
+                        logger.error(f"API returned status {response.status}")
 
-                        # Railway/upstream 502s can be transient. Retry only server-side
-                        # gateway errors, with a short bounded backoff; never loop forever.
-                        if response.status in (502, 503, 504) and _retry < 2:
-                            delay = 2 ** (_retry + 1)
-                            logger.warning(
-                                f"🔁 API gateway error for {video_id}; retry {_retry + 1}/2 in {delay}s"
-                            )
-                            await asyncio.sleep(delay)
-                            return await self.download_via_api(link, video=video, _retry=_retry + 1)
-                        return None
-                    
-                    # Handle direct binary download
-                    logger.info(f"📥 Downloading {download_type} via API for {video_id}...")
-                    
-                    # Get total file size if available
-                    content_length = response.headers.get('content-length')
-                    if content_length:
-                        file_size_mb = int(content_length) / (1024 * 1024)
-                        logger.info(f"📦 File size: {file_size_mb:.2f} MB")
-                    
-                    # Download file with progress
-                    downloaded = 0
-                    last_log = 0
-                    # Content-Type guard: API sometimes sends JSON/HTML error with status 200
-                    ctype = (response.headers.get("content-type") or "").lower()
-                    if any(t in ctype for t in ("json", "html", "text/")):
-                        try:
-                            body = (await response.text())[:200]
-                        except Exception:
-                            body = ""
-                        logger.error(f"❌ API returned non-media content ({ctype}) for {video_id}: {body}")
-                        return None
+                    # Railway/upstream 502s can be transient. Retry only server-side
+                    # gateway errors, with a short bounded backoff; never loop forever.
+                    if response.status in (502, 503, 504) and _retry < 2:
+                        delay = 2 ** (_retry + 1)
+                        logger.warning(
+                            f"🔁 API gateway error for {video_id}; retry {_retry + 1}/2 in {delay}s"
+                        )
+                        await asyncio.sleep(delay)
+                        return await self.download_via_api(link, video=video, _retry=_retry + 1)
+                    return None
+                
+                # Handle direct binary download
+                logger.info(f"📥 Downloading {download_type} via API for {video_id}...")
+                
+                # Get total file size if available
+                content_length = response.headers.get('content-length')
+                if content_length:
+                    file_size_mb = int(content_length) / (1024 * 1024)
+                    logger.info(f"📦 File size: {file_size_mb:.2f} MB")
+                
+                # Download file with progress
+                downloaded = 0
+                last_log = 0
+                # Content-Type guard: API sometimes sends JSON/HTML error with status 200
+                ctype = (response.headers.get("content-type") or "").lower()
+                if any(t in ctype for t in ("json", "html", "text/")):
+                    try:
+                        body = (await response.text())[:200]
+                    except Exception:
+                        body = ""
+                    logger.error(f"❌ API returned non-media content ({ctype}) for {video_id}: {body}")
+                    return None
 
-                    # Download to a temp file; only moved to final path after validation
-                    tmp_path = file_path + ".part"
-                    with open(tmp_path, "wb") as f:
-                        async for chunk in response.content.iter_chunked(65536):  # 64KB chunks
-                            f.write(chunk)
-                            downloaded += len(chunk)
-                            
-                            # Log progress every 5MB
-                            if downloaded - last_log >= 5 * 1024 * 1024:
-                                progress_mb = downloaded / (1024 * 1024)
-                                if content_length:
-                                    total_mb = int(content_length) / (1024 * 1024)
-                                    percent = (downloaded / int(content_length)) * 100
-                                    logger.info(f"📊 Progress: {progress_mb:.1f}/{total_mb:.1f} MB ({percent:.1f}%)")
-                                else:
-                                    logger.info(f"📊 Downloaded: {progress_mb:.1f} MB")
-                                last_log = downloaded
-                    
-                    # Verify file was created and has content
-                    if os.path.exists(tmp_path) and os.path.getsize(tmp_path) >= 1024:
-                        # Reject tiny, JSON, HTML, and text error responses before caching.
-                        if self.is_bad_media_file(tmp_path):
-                            with open(tmp_path, "rb") as _f:
-                                head = _f.read(120).lstrip()
-                            logger.error(f"❌ API sent invalid media for {video_id}: {head!r}")
-                            os.remove(tmp_path)
-                            return None
-                        # Never overwrite an existing cached file
-                        if os.path.exists(file_path):
-                            os.remove(tmp_path)
-                            return file_path
-                        os.replace(tmp_path, file_path)
-                        file_size_mb = os.path.getsize(file_path) / (1024 * 1024)
-                        logger.info(f"✅ [API SUCCESS] Downloaded: {file_path} ({file_size_mb:.2f} MB)")
+                # Download to a temp file; only moved to final path after validation
+                tmp_path = file_path + ".part"
+                with open(tmp_path, "wb") as f:
+                    async for chunk in response.content.iter_chunked(65536):  # 64KB chunks
+                        f.write(chunk)
+                        downloaded += len(chunk)
+                        
+                        # Log progress every 5MB
+                        if downloaded - last_log >= 5 * 1024 * 1024:
+                            progress_mb = downloaded / (1024 * 1024)
+                            if content_length:
+                                total_mb = int(content_length) / (1024 * 1024)
+                                percent = (downloaded / int(content_length)) * 100
+                                logger.info(f"📊 Progress: {progress_mb:.1f}/{total_mb:.1f} MB ({percent:.1f}%)")
+                            else:
+                                logger.info(f"📊 Downloaded: {progress_mb:.1f} MB")
+                            last_log = downloaded
+                
+                # Verify file was created and has content
+                if os.path.exists(tmp_path) and os.path.getsize(tmp_path) >= 1024:
+                    # Reject tiny, JSON, HTML, and text error responses before caching.
+                    if self.is_bad_media_file(tmp_path):
+                        with open(tmp_path, "rb") as _f:
+                            head = _f.read(120).lstrip()
+                        logger.error(f"❌ API sent invalid media for {video_id}: {head!r}")
+                        os.remove(tmp_path)
+                        return None
+                    # Never overwrite an existing cached file
+                    if os.path.exists(file_path):
+                        os.remove(tmp_path)
                         return file_path
-                    else:
-                        logger.error(f"❌ API download failed: file is empty or not created")
-                        if os.path.exists(tmp_path):
-                            os.remove(tmp_path)
-                        return None
+                    os.replace(tmp_path, file_path)
+                    file_size_mb = os.path.getsize(file_path) / (1024 * 1024)
+                    logger.info(f"✅ [API SUCCESS] Downloaded: {file_path} ({file_size_mb:.2f} MB)")
+                    return file_path
+                else:
+                    logger.error(f"❌ API download failed: file is empty or not created")
+                    if os.path.exists(tmp_path):
+                        os.remove(tmp_path)
+                    return None
 
-        except asyncio.TimeoutError:
-            logger.error(f"⏰ API timeout for {video_id} after {self.api_stream_timeout} seconds")
-            return None
-        except aiohttp.ClientError as e:
-            logger.error(f"🌐 API client error for {video_id}: {e}")
-            return None
+    except asyncio.TimeoutError:
+        logger.error(f"⏰ API timeout for {video_id} after {self.api_stream_timeout} seconds")
+        return None
+    except aiohttp.ClientError as e:
+        logger.error(f"🌐 API client error for {video_id}: {e}")
+        return None
         except Exception as e:
             logger.error(f"❌ API download failed for {video_id}: {type(e).__name__}: {e}")
             return None
