@@ -71,6 +71,100 @@ def _save(chat_id, role, content):
         )
 
 
+
+async def _generate_image(prompt, message):
+    """Generate an image through the free, volunteer-run AI Horde service."""
+    import base64
+    import tempfile
+
+    headers = {
+        "apikey": os.getenv("AI_HORDE_API_KEY", "0000000000").strip() or "0000000000",
+        "Client-Agent": "Samar-xd:1.0:SMART_BOY",
+    }
+    timeout = aiohttp.ClientTimeout(total=210, connect=15)
+    payload = {
+        "prompt": prompt[:1200],
+        "params": {"width": 512, "height": 512, "steps": 20, "cfg_scale": 7},
+        "nsfw": False,
+        "censor_nsfw": True,
+    }
+
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(
+            "https://aihorde.net/api/v2/generate/async",
+            headers=headers,
+            json=payload,
+        ) as response:
+            data = await response.json(content_type=None)
+            if response.status not in (200, 202) or not isinstance(data, dict) or not data.get("id"):
+                detail = data.get("message") or data.get("error") or str(data)[:180]
+                raise RuntimeError(f"AI Horde request failed ({response.status}): {detail}")
+            request_id = data["id"]
+
+        for _ in range(36):
+            await asyncio.sleep(5)
+            async with session.get(
+                f"https://aihorde.net/api/v2/generate/check/{request_id}",
+                headers=headers,
+            ) as response:
+                status = await response.json(content_type=None)
+            if not isinstance(status, dict):
+                raise RuntimeError("AI Horde returned an invalid status.")
+            if status.get("faulted"):
+                raise RuntimeError("AI Horde could not generate this image. Please try another prompt.")
+            if status.get("done"):
+                break
+        else:
+            raise RuntimeError("Image is still waiting in the free queue. Please try again later.")
+
+        async with session.get(
+            f"https://aihorde.net/api/v2/generate/status/{request_id}",
+            headers=headers,
+        ) as response:
+            result = await response.json(content_type=None)
+            if response.status != 200 or not isinstance(result, dict):
+                raise RuntimeError("Could not retrieve the generated image.")
+        generations = result.get("generations") or []
+        if not generations or not generations[0].get("img"):
+            raise RuntimeError("AI Horde completed without returning an image.")
+        image_data = generations[0]["img"]
+
+    if isinstance(image_data, str) and image_data.startswith("data:") and "," in image_data:
+        image_data = image_data.split(",", 1)[1]
+    try:
+        raw = base64.b64decode(image_data, validate=True)
+    except Exception as exc:
+        raise RuntimeError("AI Horde returned an unsupported image format.") from exc
+
+    temp = tempfile.NamedTemporaryFile(prefix="samar_ai_", suffix=".webp", delete=False)
+    try:
+        temp.write(raw)
+        temp.close()
+        await app.send_photo(
+            chat_id=message.chat.id,
+            photo=temp.name,
+            caption="✨ AI image generated for you • SMART BOY",
+            reply_to_message_id=message.id,
+        )
+    finally:
+        try:
+            os.unlink(temp.name)
+        except OSError:
+            pass
+
+
+def _is_image_request(text):
+    value = (text or "").strip().lower()
+    if value.startswith("/imagine") or value.startswith("/image"):
+        return True
+    return bool(re.search(
+        r"(?:\b(?:dp|logo|wallpaper|poster|image|picture|photo|avatar|portrait)\b.{0,45}\b(?:banao|bana|create|generate|draw|design|make)\b)"
+        r"|(?:\b(?:banao|bana\s*do|bana\s*de|generate|create|draw|design|make)\b.{0,55}\b(?:dp|logo|wallpaper|poster|image|picture|photo|avatar|tasveer|pic)\b)"
+        r"|(?:\b(?:tasveer|pic)\b.{0,35}\b(?:banao|bana\s*do|generate|create)\b)",
+        value,
+    ))
+
+
 async def _ask_ai(chat_id, prompt):
     messages = [
         {
@@ -335,6 +429,36 @@ async def ai_auto_reply(_, message: types.Message):
 
     text = (message.text or message.caption or "").strip()
     if text.startswith("/"):
+        if text.lower().startswith(("/imagine", "/image")):
+            prompt = re.sub(r"^/(?:imagine|image)\\s*", "", text, flags=re.I).strip()
+            if not prompt:
+                await message.reply_text("🎨 Example: /imagine a neon 3D SMART BOY logo, pink and blue glow")
+                return
+            try:
+                status_msg = await message.reply_text("🎨 Your image is entering the free AI queue…")
+                await _generate_image(prompt, message)
+                await status_msg.delete()
+            except Exception as exc:
+                log.warning("AI image generation failed in chat %s: %s", message.chat.id, exc)
+                await message.reply_text(f"❌ Image generation failed: {str(exc)[:250]}")
+            return
+        return
+
+    if _is_image_request(text):
+        prompt = re.sub(
+            r"(?i)\\b(?:please|plz|banao|bana\\s*do|bana\\s*de|generate|create|draw|design|make|mere\\s*liye)\\b",
+            " ",
+            text,
+        ).strip(" ,.!-")
+        if not prompt:
+            prompt = text
+        try:
+            status_msg = await message.reply_text("🎨 Your image is entering the free AI queue…")
+            await _generate_image(prompt, message)
+            await status_msg.delete()
+        except Exception as exc:
+            log.warning("AI image generation failed in chat %s: %s", message.chat.id, exc)
+            await message.reply_text(f"❌ Image generation failed: {str(exc)[:250]}")
         return
 
     # In groups, answer standalone text messages and follow-ups to Navya's
