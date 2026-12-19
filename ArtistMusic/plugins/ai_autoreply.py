@@ -324,6 +324,15 @@ async def identify_sender_by_telegram_id(_, message: types.Message):
         return
 
     user = message.from_user
+    # A short "Mera name/naam" prompt asks the bot to learn the sender's
+    # preferred name; keep the requested response inside the Telegram chat.
+    if re.fullmatch(r"mera\s+(?:name|naam)[.!?\s]*", text, re.IGNORECASE):
+        await message.reply_text(
+            "Mujhe aapka naam yaad nahi hai, bataoge? 😊 ❤️",
+            quote=True,
+        )
+        raise StopPropagation
+
     profile_name = _remember_telegram_user(user)
     if user.id == config.OWNER_ID:
         answer = "Aap SMART BOY ho, mere owner! ❤️"
